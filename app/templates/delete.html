@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Smazat: {{ recipe.title }}{% endblock %}
+{% block main %}
+<form class="narrow edit" method="post">
+  <h1 class="section-title">Smazat „{{ recipe.title }}“?</h1>
+  <p>Recept zmizí i s fotkou{% if recipe.note %}, tvou poznámkou{% endif %}{% if times_cooked %} a historií vaření ({{ times_cooked }}×){% endif %}.
+    <strong>Nejde to vrátit.</strong></p>
+  <div class="actions">
+    <button class="primary danger">Smazat navždy</button>
+    <a href="/recept/{{ recipe.slug }}">Nechat být</a>
+  </div>
+</form>
+{% endblock %}

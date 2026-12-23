@@ -24,7 +24,8 @@ When in doubt, leave the feature out.
   - **my note:** one free-text field, like pencil in a paper cookbook. Easy to edit in place.
   - **rating:** 1-5, one per recipe
   - **"Ochutnáno" button:** records that it was cooked today. Show count and dates; allow undo.
-- **Edit form:** plain, for fixing mistakes. Agents do most of the adding.
+- **Edit form:** plain, for fixing mistakes, replacing the photo and the private switch.
+  Agents do most of the adding. Deleting a recipe is here too, with a confirmation page.
 - **Login:** one password field, long-lived cookie. Nothing is visible without logging in.
 
 ## Who sees what
@@ -58,7 +59,7 @@ Reference Petr likes (screenshot of a recipe page, 2026-12-23), to be inspired b
   and method side by side, without nutrition. Servings is a plain number, no +/- (no rescaling).
 
 ## Stack
-- Python, uv, FastAPI, Jinja2 templates, a little HTMX. No npm and no frontend build.
+- Python, uv, FastAPI, Jinja2 templates, plain HTML forms. No JavaScript, npm or frontend build.
 - Postgres on Neon (free plan), SQLModel, Alembic.
 - Hosting: FastAPI Cloud, Hobby plan. The default ugly URL is fine.
 

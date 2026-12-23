@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block title %}{{ recipe.title }} – Ochutnáno{% endblock %}
+{% block actions %}{% if role == "owner" %}<a class="quiet" href="/recept/{{ recipe.slug }}/upravit">Upravit</a>{% endif %}{% endblock %}
 {% block main %}
+{% set mine = role == "owner" %}
 <article>
   <div class="hero{% if not photo_id %} no-photo{% endif %}">
     {% if photo_id %}
@@ -13,17 +15,16 @@
         {% if recipe.time_minutes %}
         <li class="pill pill-time">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
-          {% if recipe.time_minutes >= 60 %}{{ recipe.time_minutes // 60 }} h{% endif %}
-          {% if recipe.time_minutes % 60 %}{{ recipe.time_minutes % 60 }} min{% endif %}
+          {{ recipe.time_minutes | cas }}
         </li>
         {% endif %}
-        {% for tag in recipe.tags %}<li class="pill">{{ tag }}</li>{% endfor %}
+        {% for tag in recipe.tags %}<li><a class="pill" href="/?stitek={{ tag | urlencode }}">{{ tag }}</a></li>{% endfor %}
         {% if recipe.private %}<li class="pill pill-private">soukromé</li>{% endif %}
       </ul>
       {% endif %}
       {% if recipe.description %}<p class="description">{{ recipe.description }}</p>{% endif %}
 
-      <div class="card">
+      <div class="card" id="prehled">
         <dl class="facts">
           {% if recipe.servings %}
           <div class="fact fact-servings"><dt>Porce</dt><dd>{{ recipe.servings }}</dd></div>
@@ -33,12 +34,42 @@
           {% endif %}
           <div class="fact fact-cooked"><dt>Ochutnáno</dt><dd>{{ cooked | length }}×</dd></div>
         </dl>
+        {% if mine %}
+        <div class="controls">
+          <form class="stars" method="post" action="/recept/{{ recipe.slug }}/hodnoceni" aria-label="Moje hodnocení">
+            {% for n in range(1, 6) %}
+            <button name="hodnoceni" value="{{ n }}" aria-label="{{ n }} z 5"
+              {% if recipe.rating == n %}aria-pressed="true" title="Klepnutím hodnocení zrušíš"{% endif %}
+              class="{% if recipe.rating and n <= recipe.rating %}on{% endif %}">★</button>
+            {% endfor %}
+          </form>
+          {% if today in cooked %}
+          <form method="post" action="/recept/{{ recipe.slug }}/ochutnano/zrusit">
+            <input type="hidden" name="datum" value="{{ today.isoformat() }}">
+            <p class="done">Dnes ochutnáno <span aria-hidden="true">✓</span> <button class="link">Vzít zpět</button></p>
+          </form>
+          {% else %}
+          <form method="post" action="/recept/{{ recipe.slug }}/ochutnano"><button class="primary cook">Ochutnáno</button></form>
+          {% endif %}
+        </div>
+        {% endif %}
         {% if cooked %}
         <div class="history">
           <span>Naposledy {{ cooked[0] | datum }}</span>
-          {% if cooked | length > 1 %}
-          <details><summary>Dříve</summary>
-            <ul>{% for date in cooked[1:] %}<li>{{ date | datum }}</li>{% endfor %}</ul>
+          {% if cooked | length > 1 or (mine and cooked[0] != today) %}
+          <details><summary>Historie</summary>
+            <ul>
+              {% for date in cooked %}
+              <li>{{ date | datum }}
+                {% if mine %}
+                <form method="post" action="/recept/{{ recipe.slug }}/ochutnano/zrusit">
+                  <input type="hidden" name="datum" value="{{ date.isoformat() }}">
+                  <button class="link" aria-label="Smazat {{ date | datum }}">smazat</button>
+                </form>
+                {% endif %}
+              </li>
+              {% endfor %}
+            </ul>
           </details>
           {% endif %}
         </div>
@@ -50,10 +81,22 @@
   <div class="band"></div>
 
   <div class="body">
-    {% if recipe.note %}
-    <section class="note">
+    {% if recipe.note or mine %}
+    <section class="note{% if not recipe.note %} note-empty{% endif %}" id="poznamka">
+      {% if recipe.note %}
       <h2>Poznámka</h2>
       <p>{{ recipe.note }}</p>
+      {% endif %}
+      {% if mine %}
+      <details>
+        <summary>{{ "Upravit" if recipe.note else "Přidat poznámku" }}</summary>
+        <form method="post" action="/recept/{{ recipe.slug }}/poznamka">
+          <textarea name="poznamka" rows="5" maxlength="10000" aria-label="Poznámka"
+            placeholder="Co příště udělat jinak?">{{ recipe.note or "" }}</textarea>
+          <button class="primary">Uložit</button>
+        </form>
+      </details>
+      {% endif %}
     </section>
     {% endif %}
     <section class="ingredients">

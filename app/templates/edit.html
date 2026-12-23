@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Úprava: {{ recipe.title }}{% endblock %}
+{% block main %}
+<form class="narrow edit" method="post" enctype="multipart/form-data">
+  <h1 class="section-title">Upravit recept</h1>
+  {% if errors %}
+  <div class="error" role="alert">{% for error in errors %}<p>{{ error }}</p>{% endfor %}</div>
+  {% endif %}
+
+  <label>Název <input name="title" value="{{ form.title }}" required maxlength="200"></label>
+  <label>Popis <textarea name="description" rows="3">{{ form.description }}</textarea></label>
+  <div class="row">
+    <label>Čas v minutách <input name="time_minutes" value="{{ form.time_minutes }}" inputmode="numeric"></label>
+    <label>Porce <input name="servings" value="{{ form.servings }}" inputmode="numeric"></label>
+  </div>
+  <label>Štítky <small>oddělené čárkou</small> <input name="tags" value="{{ form.tags }}" autocapitalize="none"></label>
+  <label>Ingredience <small>každá na svůj řádek, nadpis oddílu začíná #</small>
+    <textarea name="ingredients" rows="14">{{ form.ingredients }}</textarea></label>
+  <label>Postup <small>kroky odděluje prázdný řádek, nadpis kroku začíná #</small>
+    <textarea name="steps" rows="18">{{ form.steps }}</textarea></label>
+  <label>Odkaz na zdroj <input name="source_url" value="{{ form.source_url }}" inputmode="url" autocapitalize="none"></label>
+  <label>Nová fotka <small>nahradí tu současnou</small> <input type="file" name="photo" accept="image/*"></label>
+  <label class="check"><input type="checkbox" name="private" value="true" {% if form.private %}checked{% endif %}>
+    <span>Soukromé <small>kamarádi recept neuvidí</small></span></label>
+
+  <div class="actions">
+    <button class="primary">Uložit</button>
+    <a href="/recept/{{ recipe.slug }}">Zrušit</a>
+    <a class="delete" href="/recept/{{ recipe.slug }}/smazat">Smazat recept</a>
+  </div>
+</form>
+{% endblock %}

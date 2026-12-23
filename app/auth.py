@@ -10,7 +10,7 @@ import time
 from collections import deque
 from enum import StrEnum
 
-from fastapi import Request, Response
+from fastapi import HTTPException, Request, Response
 
 from app.config import settings
 
@@ -96,9 +96,26 @@ def set_cookie(request: Request, response: Response, role: Role) -> None:
     )
 
 
+def is_same_origin(request: Request) -> bool:
+    """Forms may only be sent from our own pages. The cookie setting SameSite=Lax is not enough,
+    because other people's apps live on neighbouring fastapicloud.dev addresses."""
+    if site := request.headers.get("sec-fetch-site"):
+        return site == "same-origin"
+    origin = request.headers.get("origin", "")
+    return origin.partition("://")[2] == request.headers.get("host")
+
+
 def require_login(request: Request) -> Role:
     """Dependency for every page that shows recipes."""
     role = read_token(request.cookies.get(COOKIE, ""))
     if role is None:
         raise LoginRequired
+    return role
+
+
+def require_owner(request: Request) -> Role:
+    """Dependency for everything that changes something."""
+    role = require_login(request)
+    if role is not Role.owner:
+        raise HTTPException(403)
     return role

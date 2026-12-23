@@ -1,3 +1,4 @@
+import datetime as dt
 import hashlib
 import logging
 from contextlib import asynccontextmanager
@@ -5,7 +6,17 @@ from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, FastAPI, Form, HTTPException, Request, Response
+from fastapi import (
+    APIRouter,
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -15,10 +26,11 @@ from sqlmodel import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.routing import Route
 
-from app import agents, auth, recipes
+from app import agents, auth, forms, photos, recipes
 from app.auth import Role
 from app.config import settings
 from app.db import get_engine, migrate
+from app.models import Recipe
 
 HERE = Path(__file__).parent
 log = logging.getLogger("uvicorn.error")
@@ -29,6 +41,14 @@ templates.env.globals["css_version"] = hashlib.sha256(
     (HERE / "static" / "style.css").read_bytes()
 ).hexdigest()[:10]
 templates.env.filters["datum"] = lambda d: f"{d.day}. {d.month}. {d.year}"
+templates.env.filters["cas"] = lambda minutes: " ".join(
+    part
+    for part, shown in (
+        (f"{minutes // 60} h", minutes >= 60),
+        (f"{minutes % 60} min", minutes % 60),
+    )
+    if shown
+)
 templates.env.filters["domena"] = lambda url: (urlsplit(url).hostname or "").removeprefix("www.")
 
 
@@ -65,7 +85,12 @@ Db = agents.Db
 @app.middleware("http")
 async def keep_private(request: Request, call_next):
     """Pages must not be stored by the CDN in front of the app, or shown inside other sites."""
-    response = await call_next(request)
+    path = request.url.path
+    uses_key = path.startswith("/api/") or path == "/mcp"
+    if request.method == "POST" and not uses_key and not auth.is_same_origin(request):
+        response = PlainTextResponse("Formulář musí přijít z této stránky.", 403)
+    else:
+        response = await call_next(request)
     if not request.url.path.startswith("/static/"):
         response.headers.setdefault("Cache-Control", "private, no-store")
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
@@ -87,7 +112,8 @@ def ask_for_login(request: Request, exc: auth.LoginRequired):
 def show_error(request: Request, exc: StarletteHTTPException):
     if request.url.path.startswith("/api/"):
         return JSONResponse({"error": exc.detail}, exc.status_code, exc.headers)
-    message = "Tady nic není." if exc.status_code == 404 else "Něco se nepovedlo."
+    messages = {403: "Tohle může jen majitel.", 404: "Tady nic není."}
+    message = messages.get(exc.status_code, "Něco se nepovedlo.")
     return templates.TemplateResponse(
         request, "error.html", {"message": message}, status_code=exc.status_code
     )
@@ -158,10 +184,20 @@ private = APIRouter(dependencies=[Depends(auth.require_login)])
 
 
 @private.get("/", response_class=HTMLResponse)
-def home(request: Request, role: CurrentRole, session: Db):
-    return templates.TemplateResponse(
-        request, "home.html", {"role": role, "recipes": recipes.list_recipes(session, role)}
-    )
+def home(request: Request, role: CurrentRole, session: Db, hledat: str = "", stitek: str = ""):
+    everything = recipes.list_recipes(session, role)
+    found = recipes.list_recipes(session, role, hledat) if hledat.strip() else everything
+    if stitek:
+        found = [recipe for recipe in found if stitek in recipe.tags]
+    context = {
+        "role": role,
+        "cards": recipes.cards(session, found),
+        "tags": [tag for tag, _ in recipes.tag_counts(everything)],
+        "total": len(everything),
+        "query": hledat.strip(),
+        "tag": stitek,
+    }
+    return templates.TemplateResponse(request, "home.html", context)
 
 
 @private.get("/recept/{slug}", response_class=HTMLResponse)
@@ -174,6 +210,7 @@ def recipe_page(request: Request, slug: str, role: CurrentRole, session: Db):
         "recipe": recipe,
         "photo_id": recipes.photo_id(session, recipe),
         "cooked": recipes.cooked_dates(session, recipe),
+        "today": recipes.today(),
     }
     return templates.TemplateResponse(request, "recipe.html", context)
 
@@ -189,3 +226,132 @@ def photo(photo_id: int, role: CurrentRole, session: Db, nahled: bool = False):
 
 
 app.include_router(private)
+
+
+# --- Only for the owner: put everything that changes something on this router ---
+
+owner = APIRouter(prefix="/recept/{slug}", dependencies=[Depends(auth.require_owner)])
+
+
+def the_recipe(
+    slug: str, role: Annotated[Role, Depends(auth.require_owner)], session: Db
+) -> Recipe:
+    recipe = recipes.get_recipe(session, role, slug)
+    if recipe is None:
+        raise HTTPException(404)
+    return recipe
+
+
+TheRecipe = Annotated[Recipe, Depends(the_recipe)]
+
+
+def back_to(recipe: Recipe, place: str = "") -> RedirectResponse:
+    return RedirectResponse(f"/recept/{recipe.slug}{place}", status_code=303)
+
+
+@owner.post("/ochutnano")
+def cook(recipe: TheRecipe, session: Db):
+    recipes.mark_cooked(session, recipe.slug)
+    return back_to(recipe, "#prehled")
+
+
+@owner.post("/ochutnano/zrusit")
+def uncook(recipe: TheRecipe, session: Db, datum: Annotated[dt.date, Form()]):
+    recipes.unmark_cooked(session, recipe, datum)
+    return back_to(recipe, "#prehled")
+
+
+@owner.post("/hodnoceni")
+def rate(recipe: TheRecipe, session: Db, hodnoceni: Annotated[int, Form(ge=1, le=5)]):
+    # Pressing the current rating again removes it.
+    recipe.rating = None if recipe.rating == hodnoceni else hodnoceni
+    session.commit()
+    return back_to(recipe, "#prehled")
+
+
+@owner.post("/poznamka")
+def write_note(
+    recipe: TheRecipe, session: Db, poznamka: Annotated[str, Form(max_length=10000)] = ""
+):
+    recipe.note = poznamka.replace("\r\n", "\n").strip() or None
+    session.commit()
+    return back_to(recipe, "#poznamka")
+
+
+def edit_page(request: Request, recipe: Recipe, form: dict, errors: list[str]):
+    context = {"role": Role.owner, "recipe": recipe, "form": form, "errors": errors}
+    return templates.TemplateResponse(
+        request, "edit.html", context, status_code=422 if errors else 200
+    )
+
+
+@owner.get("/upravit", response_class=HTMLResponse)
+def show_edit(request: Request, recipe: TheRecipe):
+    return edit_page(request, recipe, forms.from_recipe(recipe), [])
+
+
+@owner.post("/upravit", response_class=HTMLResponse)
+def save_edit(
+    request: Request,
+    recipe: TheRecipe,
+    session: Db,
+    title: Annotated[str, Form()] = "",
+    description: Annotated[str, Form()] = "",
+    tags: Annotated[str, Form()] = "",
+    time_minutes: Annotated[str, Form()] = "",
+    servings: Annotated[str, Form()] = "",
+    ingredients: Annotated[str, Form()] = "",
+    steps: Annotated[str, Form()] = "",
+    source_url: Annotated[str, Form()] = "",
+    private: Annotated[bool, Form()] = False,
+    photo: Annotated[UploadFile | None, File()] = None,
+):
+    form = {
+        "title": title,
+        "description": description,
+        "tags": tags,
+        "time_minutes": time_minutes,
+        "servings": servings,
+        "ingredients": ingredients,
+        "steps": steps,
+        "source_url": source_url,
+        "private": private,
+    }
+    data, errors = forms.to_recipe(form, recipe)
+    if errors:
+        return edit_page(request, recipe, form, errors)
+    try:
+        recipes.edit(session, recipe, data)
+    except recipes.Conflict:
+        return edit_page(
+            request, recipe, form, ["Recept s tímhle odkazem na zdroj už ve sbírce je."]
+        )
+    if photo and photo.filename:
+        try:
+            content = photo.file.read(photos.MAX_BYTES + 1)
+            if len(content) > photos.MAX_BYTES:
+                raise photos.PhotoError("the file is larger than 15 MB")
+            recipes.store_photo(session, recipe.id, content)
+        except photos.PhotoError:
+            message = "Text je uložený, ale fotku nejde použít. Zkus JPEG nebo PNG do 15 MB."
+            return edit_page(request, recipe, form, [message])
+    return back_to(recipe)
+
+
+@owner.get("/smazat", response_class=HTMLResponse)
+def confirm_delete(request: Request, recipe: TheRecipe, session: Db):
+    context = {
+        "role": Role.owner,
+        "recipe": recipe,
+        "times_cooked": len(recipes.cooked_dates(session, recipe)),
+    }
+    return templates.TemplateResponse(request, "delete.html", context)
+
+
+@owner.post("/smazat")
+def delete(recipe: TheRecipe, session: Db):
+    recipes.delete(session, recipe)
+    return RedirectResponse("/", status_code=303)
+
+
+app.include_router(owner)

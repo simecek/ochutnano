@@ -6,7 +6,8 @@ a friend by accident."""
 import datetime as dt
 import re
 import unicodedata
-from collections import defaultdict
+from collections import Counter
+from dataclasses import dataclass
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
@@ -75,8 +76,9 @@ def visible_to(role: Role, statement):
 
 
 def list_recipes(session: Session, role: Role, query: str = "") -> list[Recipe]:
-    """All words must appear somewhere in the recipe. Accents and case do not matter."""
-    found = session.exec(visible_to(role, select(Recipe)).order_by(Recipe.title)).all()
+    """Newest first. All words must appear somewhere in the recipe; accents and case do not matter."""
+    newest = (Recipe.created_at.desc(), Recipe.id.desc())
+    found = session.exec(visible_to(role, select(Recipe)).order_by(*newest)).all()
     words = plain(query).split()
 
     def text(recipe: Recipe) -> str:
@@ -106,29 +108,92 @@ def cooked_dates(session: Session, recipe: Recipe) -> list[dt.date]:
     return list(session.exec(statement.order_by(Cooked.date.desc(), Cooked.id.desc())))
 
 
+def tag_counts(found: list[Recipe]) -> list[tuple[str, int]]:
+    """Most used first."""
+    counts = Counter(tag for recipe in found for tag in recipe.tags)
+    return sorted(counts.items(), key=lambda item: (-item[1], plain(item[0])))
+
+
+@dataclass
+class Card:
+    recipe: Recipe
+    photo_id: int | None
+    times_cooked: int
+    last_cooked: dt.date | None
+
+
+def cards(session: Session, found: list[Recipe]) -> list[Card]:
+    """Adds photos and history to recipes that were already checked by visible_to()."""
+    photo_ids = dict(session.exec(select(Photo.recipe_id, Photo.id)).all())
+    history = {
+        recipe_id: (count, last)
+        for recipe_id, count, last in session.exec(
+            select(Cooked.recipe_id, func.count(), func.max(Cooked.date)).group_by(Cooked.recipe_id)
+        )
+    }
+    return [Card(r, photo_ids.get(r.id), *history.get(r.id, (0, None))) for r in found]
+
+
+# --- Changes made on the web page ---
+
+
+def edit(session: Session, recipe: Recipe, data: RecipeIn) -> None:
+    """Replace everything the edit form shows. Note, rating and photo have their own controls."""
+    values = data.model_dump(exclude={"photo_url", "note", "rating"})
+    if values["source_url"]:
+        values["source_url"] = clean_url(values["source_url"])
+    for name, value in values.items():
+        setattr(recipe, name, value)
+    try:
+        session.commit()
+    except IntegrityError as error:
+        session.rollback()
+        raise Conflict("Another recipe already has this source_url.") from error
+
+
+def store_photo(session: Session, recipe_id: int, data: bytes) -> None:
+    """Replaces the old photo. Raises PhotoError if the data is not an image."""
+    large, thumb = photos.shrink(data)
+    old = session.exec(select(Photo).where(Photo.recipe_id == recipe_id)).first()
+    if old:
+        session.delete(old)
+        session.flush()
+    session.add(Photo(recipe_id=recipe_id, large=large, thumb=thumb))
+    session.commit()
+
+
+def delete(session: Session, recipe: Recipe) -> None:
+    """For good. The database removes the photo and the cooking history with it."""
+    session.delete(recipe)
+    session.commit()
+
+
+def unmark_cooked(session: Session, recipe: Recipe, date: dt.date) -> None:
+    for cooked in session.exec(
+        select(Cooked).where(Cooked.recipe_id == recipe.id, Cooked.date == date)
+    ):
+        session.delete(cooked)
+    session.commit()
+
+
 # --- For agents: they act for the owner and get plain dictionaries ---
 
 
 def search(session: Session, query: str = "") -> list[dict]:
-    history = defaultdict(lambda: (0, None))
-    rows = session.exec(
-        select(Cooked.recipe_id, func.count(), func.max(Cooked.date)).group_by(Cooked.recipe_id)
-    )
-    history.update({recipe_id: (count, last) for recipe_id, count, last in rows})
     return [
         {
-            "slug": r.slug,
-            "title": r.title,
-            "tags": r.tags,
-            "time_minutes": r.time_minutes,
-            "servings": r.servings,
-            "rating": r.rating,
-            "private": r.private,
-            "times_cooked": history[r.id][0],
-            "last_cooked": history[r.id][1],
-            "url": page_url(r),
+            "slug": card.recipe.slug,
+            "title": card.recipe.title,
+            "tags": card.recipe.tags,
+            "time_minutes": card.recipe.time_minutes,
+            "servings": card.recipe.servings,
+            "rating": card.recipe.rating,
+            "private": card.recipe.private,
+            "times_cooked": card.times_cooked,
+            "last_cooked": card.last_cooked,
+            "url": page_url(card.recipe),
         }
-        for r in list_recipes(session, Role.owner, query)
+        for card in cards(session, list_recipes(session, Role.owner, query))
     ]
 
 
@@ -158,15 +223,9 @@ def _by_source(session: Session, url: str) -> Recipe | None:
 def _save_photo(session: Session, recipe_id: int, url: str) -> str:
     """The recipe is already saved, so a bad photo never loses it."""
     try:
-        large, thumb = photos.shrink(photos.download(url))
+        store_photo(session, recipe_id, photos.download(url))
     except photos.PhotoError as error:
         return f"not saved: {error}. Try another photo_url with update_recipe."
-    old = session.exec(select(Photo).where(Photo.recipe_id == recipe_id)).first()
-    if old:
-        session.delete(old)
-        session.flush()
-    session.add(Photo(recipe_id=recipe_id, large=large, thumb=thumb))
-    session.commit()
     return "saved"
 
 

@@ -36,8 +36,79 @@ def test_every_other_page_needs_login(client, data):
             assert 401 in {client.request(m, url).status_code for m in ("GET", "POST", "PATCH")}
         else:
             response = client.get(url)
+            if response.status_code == 405:  # only accepts forms, tested below
+                assert path in changing_paths()
+                continue
             assert response.status_code == 303, path
             assert response.headers["location"] == "/prihlaseni", path
+
+
+def changing_paths():
+    def walk(routes):
+        for route in routes:
+            inner = getattr(route, "original_router", None)
+            if inner is not None:
+                yield from walk(inner.routes)
+            elif "POST" in (getattr(route, "methods", None) or ()):
+                yield route.path
+
+    return {p for p in walk(app.routes) if not p.startswith(("/api", "/mcp"))} - OPEN_PATHS
+
+
+def test_friend_cannot_change_anything(client, login, data):
+    """Also catches forms added later that forget to check for the owner."""
+    paths = changing_paths()
+    assert len(paths) >= 5
+    before = login("owner").get("/recept/gulas").text
+    for path in paths:
+        url = path.replace("{slug}", "gulas")
+        client.cookies.clear()
+        assert client.post(url).headers["location"] == "/prihlaseni", path
+        assert login("friend").post(url).status_code == 403, path
+    for page in ("upravit", "smazat"):
+        assert login("friend").get(f"/recept/gulas/{page}").status_code == 403
+    assert login("owner").get("/recept/gulas").text == before
+
+
+def test_friend_sees_no_controls(login, data):
+    friend, owner = (
+        login("friend").get("/recept/gulas").text,
+        login("owner").get("/recept/gulas").text,
+    )
+    assert friend.count("<form") == 1  # only the logout button
+    assert "upravit" not in friend
+    assert owner.count("<form") > 3 and "/recept/gulas/upravit" in owner
+
+
+def test_friend_gets_no_hint_about_private_tags(login, data):
+    owner = login("owner")
+    owner.post(
+        "/recept/tajny/upravit", data={"title": "Tajný", "tags": "utajený", "private": "true"}
+    )
+    assert "utajený" in owner.get("/").text
+    friend = login("friend")
+    assert "utajený" not in friend.get("/").text
+    for query in ("?hledat=tajny", "?stitek=utajený"):
+        assert "Nic takového" in friend.get(f"/{query}").text
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Sec-Fetch-Site": "cross-site"},
+        {"Sec-Fetch-Site": "same-site"},  # another app on fastapicloud.dev
+        {"Sec-Fetch-Site": "", "Origin": "https://evil.fastapicloud.dev"},
+        {"Sec-Fetch-Site": ""},
+    ],
+)
+def test_forms_from_other_sites_are_refused(login, data, headers):
+    owner = login("owner")
+    assert owner.post("/recept/gulas/ochutnano", headers=headers).status_code == 403
+
+
+def test_older_browsers_without_sec_fetch_site_work(login, data):
+    headers = {"Sec-Fetch-Site": "", "Origin": "https://testserver"}
+    assert login("owner").post("/recept/gulas/ochutnano", headers=headers).status_code == 303
 
 
 def test_web_login_does_not_open_the_api(login, data):

@@ -42,6 +42,7 @@ def config(database, monkeypatch):
 @pytest.fixture
 def client():
     with TestClient(app, base_url="https://testserver", follow_redirects=False) as client:
+        client.headers["Sec-Fetch-Site"] = "same-origin"  # like a browser on our own page
         yield client
 
 

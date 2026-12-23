@@ -1,17 +1,53 @@
 {% extends "base.html" %}
-{# Simple list for now. Photo cards, search and tags come in step 4. #}
+{% macro address(q, t) %}/{% if q or t %}?{% endif %}{% if q %}hledat={{ q | urlencode }}{% endif %}{% if q and t %}&{% endif %}{% if t %}stitek={{ t | urlencode }}{% endif %}{% endmacro %}
+{% macro chip(t) %}<li><a class="pill{% if t == tag %} pill-active{% endif %}" {% if t == tag %}aria-current="true"{% endif %} href="{{ address(query, '' if t == tag else t) }}">{{ t }}{% if t == tag %} <span aria-hidden="true">×</span>{% endif %}</a></li>{% endmacro %}
 {% block main %}
-<div class="narrow">
-  <h1 class="section-title">Recepty</h1>
-  {% if recipes %}
-  <ul class="plain-list">
-    {% for recipe in recipes %}
-    <li><a href="/recept/{{ recipe.slug }}">{{ recipe.title }}</a>
-      {% if recipe.private %}<span class="pill pill-private">soukromé</span>{% endif %}</li>
+<div class="wide">
+  <h1 class="visually-hidden">Recepty</h1>
+  {% if total %}
+  <form class="search" action="/" role="search">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M16.500 16.500L21 21"/></svg>
+    <input type="search" name="hledat" value="{{ query }}" placeholder="Hledat recept nebo ingredienci" aria-label="Hledat recept nebo ingredienci" enterkeyhint="search">
+    {% if tag %}<input type="hidden" name="stitek" value="{{ tag }}">{% endif %}
+  </form>
+  {% if tags %}
+  <ul class="pills tags">
+    {% if tag and tag not in tags[:10] %}{{ chip(tag) }}{% endif %}
+    {% for t in tags[:10] %}{{ chip(t) }}{% endfor %}
+  </ul>
+  {% if tags | length > 10 %}
+  <details class="more-tags"><summary>Další štítky</summary>
+    <ul class="pills tags">{% for t in tags[10:] %}{{ chip(t) }}{% endfor %}</ul>
+  </details>
+  {% endif %}
+  {% endif %}
+  {% endif %}
+
+  {% if cards %}
+  <ul class="cards">
+    {% for card in cards %}
+    <li>
+      <a class="recipe-card" href="/recept/{{ card.recipe.slug }}">
+        {% if card.photo_id %}
+        <img src="/foto/{{ card.photo_id }}?nahled=1" alt="" loading="lazy">
+        {% else %}
+        <span class="no-image shape-{{ card.recipe.id % 3 }}" aria-hidden="true"><b>{{ card.recipe.title[0] | upper }}</b></span>
+        {% endif %}
+        <h2>{{ card.recipe.title }}</h2>
+        <p>
+          {% if card.recipe.time_minutes %}<span>{{ card.recipe.time_minutes | cas }}</span>{% endif %}
+          {% if card.recipe.rating %}<span aria-label="Hodnocení {{ card.recipe.rating }} z 5"><span class="star">★</span> {{ card.recipe.rating }}</span>{% endif %}
+          {% if card.times_cooked %}<span>ochutnáno {{ card.last_cooked | datum }}</span>{% endif %}
+          {% if card.recipe.private %}<span class="private-mark">soukromé</span>{% endif %}
+        </p>
+      </a>
+    </li>
     {% endfor %}
   </ul>
+  {% elif total %}
+  <p class="empty">Nic takového tu není. <a href="/">Zobrazit všechny recepty</a></p>
   {% else %}
-  <p>Zatím tu žádný recept není.</p>
+  <p class="empty">Zatím tu žádný recept není.</p>
   {% endif %}
 </div>
 {% endblock %}
