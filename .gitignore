@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# FastAPI Cloud CLI: local link to the app
+.fastapicloud

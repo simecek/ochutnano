@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Ochutnáno</title>
+  <style>
+    body { margin: 0; min-height: 100vh; display: grid; place-content: center; padding: 1.5rem;
+           text-align: center; font-family: system-ui, sans-serif; color: #3f2d20; background: #fff; }
+    h1 { margin: 0 0 1rem; font-size: clamp(2.5rem, 12vw, 5rem); line-height: 1; font-weight: 900;
+         text-transform: uppercase; letter-spacing: -.02em; }
+    p { margin: 0; font-size: 1.125rem; }
+  </style>
+</head>
+<body>
+  <h1>Ochutnáno</h1>
+  {% if recipes is not none %}
+  <p>Databáze funguje. Počet receptů: {{ recipes }}</p>
+  {% elif configured %}
+  <p>Databáze neodpovídá.</p>
+  {% else %}
+  <p>Aplikace běží, databáze zatím není připojená.</p>
+  {% endif %}
+</body>
+</html>
