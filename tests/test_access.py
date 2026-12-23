@@ -29,10 +29,21 @@ def test_every_other_page_needs_login(client, data):
     paths = [p for p in all_paths() if p not in OPEN_PATHS]
     assert {"/", "/recept/{slug}", "/foto/{photo_id}"} <= set(paths)
     for path in paths:
-        response = client.get(re.sub(r"{\w+}", "1", path))
-        assert (response.status_code, response.headers.get("location")) == (303, "/prihlaseni"), (
-            path
-        )
+        url = re.sub(r"{\w+}", "1", path)
+        if path.startswith(("/api", "/mcp")):
+            for method in ("GET", "POST", "PATCH", "PUT", "DELETE"):
+                assert client.request(method, url).status_code in (401, 405), (method, path)
+            assert 401 in {client.request(m, url).status_code for m in ("GET", "POST", "PATCH")}
+        else:
+            response = client.get(url)
+            assert response.status_code == 303, path
+            assert response.headers["location"] == "/prihlaseni", path
+
+
+def test_web_login_does_not_open_the_api(login, data):
+    owner = login("owner")
+    assert owner.get("/api/recipes").status_code == 401
+    assert owner.post("/mcp", json={}).status_code == 401
 
 
 def test_wrong_password(client):

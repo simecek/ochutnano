@@ -13,8 +13,9 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.routing import Route
 
-from app import auth, recipes
+from app import agents, auth, recipes
 from app.auth import Role
 from app.config import settings
 from app.db import get_engine, migrate
@@ -44,22 +45,21 @@ async def lifespan(app: FastAPI):
         log.warning("APP_PASSWORD or SESSION_SECRET is not set, nobody can log in")
     if settings.friend_password and settings.friend_password == settings.app_password:
         log.warning("FRIEND_PASSWORD is the same as APP_PASSWORD, friend login is off")
-    yield
+    if not settings.api_key:
+        log.warning("API_KEY is not set, agents have no access")
+    app.state.mcp = agents.create_mcp_app()
+    async with app.state.mcp.router.lifespan_context(app.state.mcp):
+        yield
 
 
 app = FastAPI(title="Ochutnáno", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
-
-
-def get_session():
-    if not settings.database_url:
-        raise HTTPException(503)
-    with Session(get_engine()) as session:
-        yield session
+app.include_router(agents.api)
+app.router.routes.append(Route("/mcp", agents.McpEndpoint()))
 
 
 CurrentRole = Annotated[Role, Depends(auth.require_login)]
-Db = Annotated[Session, Depends(get_session)]
+Db = agents.Db
 
 
 @app.middleware("http")
@@ -85,10 +85,22 @@ def ask_for_login(request: Request, exc: auth.LoginRequired):
 
 @app.exception_handler(StarletteHTTPException)
 def show_error(request: Request, exc: StarletteHTTPException):
+    if request.url.path.startswith("/api/"):
+        return JSONResponse({"error": exc.detail}, exc.status_code, exc.headers)
     message = "Tady nic není." if exc.status_code == 404 else "Něco se nepovedlo."
     return templates.TemplateResponse(
         request, "error.html", {"message": message}, status_code=exc.status_code
     )
+
+
+@app.exception_handler(recipes.NotFound)
+def not_found(request: Request, exc: recipes.NotFound):
+    return JSONResponse({"error": str(exc)}, 404)
+
+
+@app.exception_handler(recipes.Conflict)
+def conflict(request: Request, exc: recipes.Conflict):
+    return JSONResponse({"error": str(exc)}, 409)
 
 
 @app.get("/prihlaseni", response_class=HTMLResponse)

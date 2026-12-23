@@ -10,6 +10,9 @@ class Settings(BaseSettings):
     app_password: str = ""
     friend_password: str = ""
     session_secret: str = ""
+    api_key: str = ""
+    # FastAPI Cloud sets this one by itself.
+    fastapi_public_url: str = "http://localhost:8000"
 
     @property
     def sqlalchemy_url(self) -> str:

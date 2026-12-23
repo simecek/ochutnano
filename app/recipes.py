@@ -1,12 +1,72 @@
-"""Reading recipes. Everything that shows a recipe goes through visible_to(),
-so a private recipe cannot reach a friend by accident."""
+"""Everything the app does with recipes. Web pages, the API and MCP all use these functions.
+
+Everything that shows a recipe goes through visible_to(), so a private recipe cannot reach
+a friend by accident."""
 
 import datetime as dt
+import re
+import unicodedata
+from collections import defaultdict
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from zoneinfo import ZoneInfo
 
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
+from app import photos
 from app.auth import Role
+from app.config import settings
 from app.models import Cooked, Photo, Recipe
+from app.schemas import RecipeIn, RecipeUpdate
+
+TRACKING = re.compile(r"^(utm_.*|igsh|igshid|img_index|fbclid|gclid|mc_cid|mc_eid)$", re.IGNORECASE)
+
+
+class NotFound(Exception):
+    pass
+
+
+class Conflict(Exception):
+    pass
+
+
+# --- Small helpers ---
+
+
+def today() -> dt.date:
+    """The server runs in UTC, the kitchen does not."""
+    return dt.datetime.now(ZoneInfo("Europe/Prague")).date()
+
+
+def plain(text: str) -> str:
+    """'Kuře NA PAPRICE' -> 'kure na paprice'"""
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
+
+
+def clean_url(url: str) -> str:
+    """The same page always gets the same address, however the link was shared."""
+    parts = urlsplit(url.strip())
+    query = [(k, v) for k, v in parse_qsl(parts.query, True) if not TRACKING.match(k)]
+    path = parts.path.rstrip("/") or "/"
+    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), path, urlencode(query), ""))
+
+
+def page_url(recipe: Recipe) -> str:
+    return f"{settings.fastapi_public_url.rstrip('/')}/recept/{recipe.slug}"
+
+
+def _free_slug(session: Session, title: str) -> str:
+    base = re.sub(r"[^a-z0-9]+", "-", plain(title)).strip("-")[:80].strip("-") or "recept"
+    taken = set(session.exec(select(Recipe.slug).where(Recipe.slug.startswith(base))))
+    slug, number = base, 2
+    while slug in taken:
+        slug, number = f"{base}-{number}", number + 1
+    return slug
+
+
+# --- Reading ---
 
 
 def visible_to(role: Role, statement):
@@ -14,8 +74,16 @@ def visible_to(role: Role, statement):
     return statement if role is Role.owner else statement.where(Recipe.private.is_(False))
 
 
-def list_recipes(session: Session, role: Role) -> list[Recipe]:
-    return list(session.exec(visible_to(role, select(Recipe)).order_by(Recipe.title)))
+def list_recipes(session: Session, role: Role, query: str = "") -> list[Recipe]:
+    """All words must appear somewhere in the recipe. Accents and case do not matter."""
+    found = session.exec(visible_to(role, select(Recipe)).order_by(Recipe.title)).all()
+    words = plain(query).split()
+
+    def text(recipe: Recipe) -> str:
+        items = [item for group in recipe.ingredients for item in group["items"]]
+        return plain(" ".join([recipe.title, recipe.description or "", *recipe.tags, *items]))
+
+    return [r for r in found if not words or all(w in text(r) for w in words)]
 
 
 def get_recipe(session: Session, role: Role, slug: str) -> Recipe | None:
@@ -36,3 +104,139 @@ def cooked_dates(session: Session, recipe: Recipe) -> list[dt.date]:
     """Newest first."""
     statement = select(Cooked.date).where(Cooked.recipe_id == recipe.id)
     return list(session.exec(statement.order_by(Cooked.date.desc(), Cooked.id.desc())))
+
+
+# --- For agents: they act for the owner and get plain dictionaries ---
+
+
+def search(session: Session, query: str = "") -> list[dict]:
+    history = defaultdict(lambda: (0, None))
+    rows = session.exec(
+        select(Cooked.recipe_id, func.count(), func.max(Cooked.date)).group_by(Cooked.recipe_id)
+    )
+    history.update({recipe_id: (count, last) for recipe_id, count, last in rows})
+    return [
+        {
+            "slug": r.slug,
+            "title": r.title,
+            "tags": r.tags,
+            "time_minutes": r.time_minutes,
+            "servings": r.servings,
+            "rating": r.rating,
+            "private": r.private,
+            "times_cooked": history[r.id][0],
+            "last_cooked": history[r.id][1],
+            "url": page_url(r),
+        }
+        for r in list_recipes(session, Role.owner, query)
+    ]
+
+
+def _require(session: Session, slug: str) -> Recipe:
+    recipe = get_recipe(session, Role.owner, slug)
+    if recipe is None:
+        raise NotFound(f"There is no recipe '{slug}'. Use search_recipes to find the right slug.")
+    return recipe
+
+
+def details(session: Session, slug: str) -> dict:
+    recipe = _require(session, slug)
+    dates = cooked_dates(session, recipe)
+    return {
+        **recipe.model_dump(exclude={"id"}),
+        "has_photo": photo_id(session, recipe) is not None,
+        "times_cooked": len(dates),
+        "cooked_dates": dates,
+        "url": page_url(recipe),
+    }
+
+
+def _by_source(session: Session, url: str) -> Recipe | None:
+    return session.exec(select(Recipe).where(Recipe.source_url == url)).first()
+
+
+def _save_photo(session: Session, recipe_id: int, url: str) -> str:
+    """The recipe is already saved, so a bad photo never loses it."""
+    try:
+        large, thumb = photos.shrink(photos.download(url))
+    except photos.PhotoError as error:
+        return f"not saved: {error}. Try another photo_url with update_recipe."
+    old = session.exec(select(Photo).where(Photo.recipe_id == recipe_id)).first()
+    if old:
+        session.delete(old)
+        session.flush()
+    session.add(Photo(recipe_id=recipe_id, large=large, thumb=thumb))
+    session.commit()
+    return "saved"
+
+
+def _exists(recipe: Recipe) -> dict:
+    return {
+        "status": "already_exists",
+        "slug": recipe.slug,
+        "title": recipe.title,
+        "url": page_url(recipe),
+        "message": "This page was added before. Nothing was changed.",
+    }
+
+
+def add(session: Session, data: RecipeIn) -> dict:
+    values = data.model_dump(exclude={"photo_url"})
+    if data.source_url:
+        values["source_url"] = clean_url(data.source_url)
+        if existing := _by_source(session, values["source_url"]):
+            return _exists(existing)
+    for _ in range(3):
+        recipe = Recipe(**values, slug=_free_slug(session, data.title))
+        session.add(recipe)
+        try:
+            session.commit()
+            break
+        except IntegrityError:  # someone added the same page or name at the same moment
+            session.rollback()
+            if data.source_url and (existing := _by_source(session, values["source_url"])):
+                return _exists(existing)
+    else:
+        raise Conflict("The recipe could not be saved, try again.")
+    result = {
+        "status": "added",
+        "slug": recipe.slug,
+        "title": recipe.title,
+        "private": recipe.private,
+        "url": page_url(recipe),
+    }
+    photo = _save_photo(session, recipe.id, data.photo_url) if data.photo_url else "none given"
+    return {**result, "photo": photo}
+
+
+def update(session: Session, slug: str, data: RecipeUpdate) -> dict:
+    """Change only what was sent. The slug stays, so links keep working."""
+    recipe = _require(session, slug)
+    values = {k: v for k, v in data.model_dump(exclude={"photo_url"}).items() if v is not None}
+    if "source_url" in values:
+        values["source_url"] = clean_url(values["source_url"])
+    for name, value in values.items():
+        # An empty text removes the description or the note.
+        setattr(recipe, name, None if value == "" else value)
+    session.add(recipe)
+    try:
+        session.commit()
+    except IntegrityError as error:
+        session.rollback()
+        raise Conflict("Another recipe already has this source_url.") from error
+    result = {"status": "updated", "slug": slug, "changed": sorted(values), "url": page_url(recipe)}
+    if data.photo_url:
+        result["photo"] = _save_photo(session, recipe.id, data.photo_url)
+    return result
+
+
+def mark_cooked(session: Session, slug: str, date: dt.date | None = None) -> dict:
+    """Once per day at most, so an agent that repeats the call does no harm."""
+    recipe = _require(session, slug)
+    date = date or today()
+    dates = cooked_dates(session, recipe)
+    if date not in dates:
+        session.add(Cooked(recipe_id=recipe.id, date=date))
+        session.commit()
+        dates.append(date)
+    return {"slug": slug, "cooked_on": date, "times_cooked": len(dates), "url": page_url(recipe)}

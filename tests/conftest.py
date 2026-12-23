@@ -34,6 +34,8 @@ def config(database, monkeypatch):
     monkeypatch.setattr(settings, "app_password", "owner-password")
     monkeypatch.setattr(settings, "friend_password", "friend-password")
     monkeypatch.setattr(settings, "session_secret", "test-secret")
+    monkeypatch.setattr(settings, "api_key", "test-key")
+    monkeypatch.setattr(settings, "fastapi_public_url", "https://ochutnano.test")
     auth._failures.clear()
 
 
@@ -54,12 +56,16 @@ def login(client):
     return do
 
 
+def jpeg(width: int = 2000, height: int = 1000) -> bytes:
+    image = BytesIO()
+    Image.new("RGB", (width, height), "orange").save(image, "JPEG")
+    return image.getvalue()
+
+
 @pytest.fixture
 def data(client):
     """One public and one private recipe, each with a photo."""
-    image = BytesIO()
-    Image.new("RGB", (2000, 1000), "orange").save(image, "JPEG")
-    large, thumb = shrink(image.getvalue())
+    large, thumb = shrink(jpeg())
     with Session(get_engine()) as session:
         for model in (Cooked, Photo, Recipe):
             session.exec(delete(model))
