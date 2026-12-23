@@ -34,7 +34,7 @@ The password decides the role. There are no user names or accounts.
 - **Owner** (`APP_PASSWORD`): everything.
 - **Friend** (`FRIEND_PASSWORD`, one shared by all friends): read only. Sees recipes, Petr's notes,
   ratings and cooking history, but no buttons or forms that change anything.
-- **Good friend** (`GOOD_FRIEND_PASSWORD`, e.g. Petr's wife): the same as a friend, but also sees
+- **Good friend** (`GOOD_FRIEND_PASSWORD`, for close family): the same as a friend, but also sees
   private recipes.
 - **Private recipes** (e.g. from a paid cookbook): a `private` switch on the recipe, shown to Petr
   as a "soukromé" badge. For an ordinary friend they do not exist: not in the list, search, tags or counts,
