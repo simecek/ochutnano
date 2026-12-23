@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>{% block title %}Ochutnáno{% endblock %}</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="preload" href="/static/fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/style.css?v={{ css_version }}">
+</head>
+<body>
+  {% if role %}
+  <header class="topbar">
+    <a class="wordmark" href="/">Ochutnáno</a>
+    <form method="post" action="/odhlaseni"><button class="quiet">Odhlásit</button></form>
+  </header>
+  {% endif %}
+  <main>{% block main %}{% endblock %}</main>
+</body>
+</html>

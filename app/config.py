@@ -7,6 +7,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     database_url: str = ""
+    app_password: str = ""
+    friend_password: str = ""
+    session_secret: str = ""
 
     @property
     def sqlalchemy_url(self) -> str:

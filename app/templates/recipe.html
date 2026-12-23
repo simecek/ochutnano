@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}{{ recipe.title }} – Ochutnáno{% endblock %}
+{% block main %}
+<article>
+  <div class="hero{% if not photo_id %} no-photo{% endif %}">
+    {% if photo_id %}
+    <img class="hero-photo" src="/foto/{{ photo_id }}" alt="{{ recipe.title }}" fetchpriority="high">
+    {% endif %}
+    <div class="hero-info">
+      <h1 class="title"><span>{{ recipe.title }}</span></h1>
+      {% if recipe.time_minutes or recipe.tags or recipe.private %}
+      <ul class="pills">
+        {% if recipe.time_minutes %}
+        <li class="pill pill-time">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+          {% if recipe.time_minutes >= 60 %}{{ recipe.time_minutes // 60 }} h{% endif %}
+          {% if recipe.time_minutes % 60 %}{{ recipe.time_minutes % 60 }} min{% endif %}
+        </li>
+        {% endif %}
+        {% for tag in recipe.tags %}<li class="pill">{{ tag }}</li>{% endfor %}
+        {% if recipe.private %}<li class="pill pill-private">soukromé</li>{% endif %}
+      </ul>
+      {% endif %}
+      {% if recipe.description %}<p class="description">{{ recipe.description }}</p>{% endif %}
+
+      <div class="card">
+        <dl class="facts">
+          {% if recipe.servings %}
+          <div class="fact fact-servings"><dt>Porce</dt><dd>{{ recipe.servings }}</dd></div>
+          {% endif %}
+          {% if recipe.rating %}
+          <div class="fact fact-rating"><dt>Hodnocení</dt><dd>{{ recipe.rating }}<small>/5</small></dd></div>
+          {% endif %}
+          <div class="fact fact-cooked"><dt>Ochutnáno</dt><dd>{{ cooked | length }}×</dd></div>
+        </dl>
+        {% if cooked %}
+        <div class="history">
+          <span>Naposledy {{ cooked[0] | datum }}</span>
+          {% if cooked | length > 1 %}
+          <details><summary>Dříve</summary>
+            <ul>{% for date in cooked[1:] %}<li>{{ date | datum }}</li>{% endfor %}</ul>
+          </details>
+          {% endif %}
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <div class="band"></div>
+
+  <div class="body">
+    {% if recipe.note %}
+    <section class="note">
+      <h2>Poznámka</h2>
+      <p>{{ recipe.note }}</p>
+    </section>
+    {% endif %}
+    <section class="ingredients">
+      <h2 class="section-title">Ingredience</h2>
+      {% for group in recipe.ingredients %}
+      {% if group.heading %}<h3>{{ group.heading }}</h3>{% endif %}
+      <ul>{% for item in group['items'] %}<li>{{ item }}</li>{% endfor %}</ul>
+      {% endfor %}
+    </section>
+    <section class="method">
+      <h2 class="section-title">Postup</h2>
+      <ol>
+        {% for step in recipe.steps %}
+        <li>{% if step.heading %}<h3>{{ step.heading }}</h3>{% endif %}<p>{{ step.text }}</p></li>
+        {% endfor %}
+      </ol>
+      {% if recipe.source_url and recipe.source_url.startswith(('https://', 'http://')) %}
+      <p class="source">Zdroj: <a href="{{ recipe.source_url }}" rel="noopener noreferrer">{{ recipe.source_url | domena }}</a></p>
+      {% endif %}
+    </section>
+  </div>
+</article>
+{% endblock %}

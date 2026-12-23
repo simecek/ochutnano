@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block main %}
+<div class="centered">
+  <h1 class="title"><span>Ochutnáno</span></h1>
+  <form class="login" method="post" action="/prihlaseni">
+    <label for="password">Heslo</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required autofocus
+           {% if error %}aria-describedby="error" aria-invalid="true"{% endif %}>
+    {% if error %}<p id="error" class="error" role="alert">{{ error }}</p>{% endif %}
+    <button class="primary">Vstoupit</button>
+  </form>
+</div>
+{% endblock %}

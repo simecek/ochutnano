@@ -11,5 +11,7 @@ docker compose up -d --wait
 uv run fastapi dev
 ```
 
-Tests: `uv run pytest`. New migration after changing `app/models.py`:
+Then open http://localhost:8000 and log in with a password from `.env`.
+
+Tests: `uv run pytest` (needs the Docker database, but uses its own copy). New migration after changing `app/models.py`:
 `uv run alembic revision --autogenerate -m "what changed"`. Migrations are applied when the app starts.

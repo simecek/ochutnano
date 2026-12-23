@@ -1,6 +1,7 @@
+import datetime as dt
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, Column, DateTime, Text, func
+from sqlalchemy import CheckConstraint, Column, DateTime, LargeBinary, Text, false, func
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlmodel import Field, SQLModel
 
@@ -28,6 +29,8 @@ class Recipe(SQLModel, table=True):
     source_url: str | None = Field(default=None, sa_column=Column(Text, unique=True))
     rating: int | None = None
     note: str | None = Field(default=None, sa_column=Column(Text))
+    # Hidden from friends. Use app/recipes.py to read recipes, it takes care of this.
+    private: bool = Field(default=False, sa_column_kwargs={"server_default": false()})
     created_at: datetime | None = Field(
         default=None,
         sa_column=Column(DateTime(timezone=True), nullable=False, server_default=func.now()),
@@ -38,3 +41,18 @@ class Recipe(SQLModel, table=True):
             DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
         ),
     )
+
+
+class Photo(SQLModel, table=True):
+    """One photo per recipe. A new photo gets a new id, so browsers can cache it forever."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    recipe_id: int = Field(foreign_key="recipe.id", ondelete="CASCADE", unique=True)
+    large: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
+    thumb: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
+
+
+class Cooked(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    recipe_id: int = Field(foreign_key="recipe.id", ondelete="CASCADE", index=True)
+    date: dt.date

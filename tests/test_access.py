@@ -1,0 +1,119 @@
+"""Who sees what. If one of these fails, do not deploy."""
+
+import re
+
+import pytest
+
+from app import auth
+from app.auth import Role
+from app.config import settings
+from app.main import app
+
+OPEN_PATHS = {"/static", "/prihlaseni", "/odhlaseni", "/health", "/robots.txt"}
+
+
+def all_paths():
+    def walk(routes):
+        for route in routes:
+            inner = getattr(route, "original_router", None)
+            if inner is not None:
+                yield from walk(inner.routes)
+            else:
+                yield route.path
+
+    return sorted(set(walk(app.routes)))
+
+
+def test_every_other_page_needs_login(client, data):
+    """Also catches pages added later that forget about login."""
+    paths = [p for p in all_paths() if p not in OPEN_PATHS]
+    assert {"/", "/recept/{slug}", "/foto/{photo_id}"} <= set(paths)
+    for path in paths:
+        response = client.get(re.sub(r"{\w+}", "1", path))
+        assert (response.status_code, response.headers.get("location")) == (303, "/prihlaseni"), (
+            path
+        )
+
+
+def test_wrong_password(client):
+    response = client.post("/prihlaseni", data={"password": "nope"})
+    assert response.status_code == 401
+    assert "set-cookie" not in response.headers
+
+
+def test_cookie_is_protected(client):
+    cookie = client.post("/prihlaseni", data={"password": "owner-password"}).headers["set-cookie"]
+    assert "HttpOnly" in cookie and "Secure" in cookie and "SameSite=lax" in cookie
+
+
+def test_friend_sees_recipes_but_no_private_ones(login, data):
+    friend = login("friend")
+    assert "Guláš" in friend.get("/").text
+    assert "Tajný" not in friend.get("/").text
+    assert "víc papriky" in friend.get("/recept/gulas").text
+    assert friend.get(f"/foto/{data.public_photo}").status_code == 200
+
+
+def test_private_recipe_looks_missing_to_friend(login, data):
+    friend = login("friend")
+    hidden, missing = friend.get("/recept/tajny"), friend.get("/recept/neexistuje")
+    assert hidden.status_code == missing.status_code == 404
+    assert hidden.text == missing.text
+    for query in ("", "?nahled=1"):
+        assert friend.get(f"/foto/{data.private_photo}{query}").status_code == 404
+
+
+def test_owner_sees_private_recipe(login, data):
+    owner = login("owner")
+    assert "Tajný recept" in owner.get("/").text
+    assert "soukromé" in owner.get("/recept/tajny").text
+    assert owner.get(f"/foto/{data.private_photo}").status_code == 200
+
+
+def test_cdn_may_not_store_anything_private(login, data):
+    owner = login("owner")
+    for path in ("/", "/recept/tajny", f"/foto/{data.private_photo}"):
+        assert owner.get(path).headers["cache-control"].startswith("private")
+
+
+def test_friend_cannot_turn_into_owner(login, client, data):
+    login("friend")
+    token = client.cookies[auth.COOKIE]
+    client.cookies.clear()
+    client.cookies.set(auth.COOKIE, token.replace("friend", "owner"))
+    assert client.get("/").status_code == 303
+
+
+@pytest.mark.parametrize("token", ["", "x", "owner.1.x", "owner.99999999999.ž", "a.b.c.d"])
+def test_bad_cookies(token):
+    assert auth.read_token(token) is None
+
+
+def test_changing_friend_password_logs_out_only_friends(monkeypatch):
+    friend, owner = auth.make_token(Role.friend), auth.make_token(Role.owner)
+    monkeypatch.setattr(settings, "friend_password", "new")
+    assert auth.read_token(friend) is None
+    assert auth.read_token(owner) is Role.owner
+
+
+def test_friend_login_off_when_password_is_empty_or_shared(monkeypatch):
+    token = auth.make_token(Role.friend)
+    for password in ("", "owner-password"):
+        monkeypatch.setattr(settings, "friend_password", password)
+        assert auth.read_token(token) is None
+        assert auth.check_password("friend-password") is None
+        assert auth.check_password("") is None
+
+
+def test_nobody_gets_in_when_not_configured(monkeypatch):
+    for name in ("app_password", "session_secret"):
+        with monkeypatch.context() as patch:
+            patch.setattr(settings, name, "")
+            assert auth.check_password("friend-password") is None
+            assert auth.check_password("") is None
+
+
+def test_guessing_is_limited(client):
+    for _ in range(auth.MAX_FAILURES):
+        client.post("/prihlaseni", data={"password": "nope"})
+    assert client.post("/prihlaseni", data={"password": "owner-password"}).status_code == 429

@@ -1,61 +1,135 @@
+import hashlib
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi import APIRouter, Depends, FastAPI, Form, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import func
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlmodel import Session, select
+from sqlmodel import Session
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app import auth, recipes
+from app.auth import Role
 from app.config import settings
 from app.db import get_engine, migrate
-from app.models import Recipe
 
+HERE = Path(__file__).parent
 log = logging.getLogger("uvicorn.error")
-templates = Jinja2Templates(Path(__file__).parent / "templates")
+
+templates = Jinja2Templates(HERE / "templates")
+# Changes with the file, so browsers and the CDN never show an old design after a deploy.
+templates.env.globals["css_version"] = hashlib.sha256(
+    (HERE / "static" / "style.css").read_bytes()
+).hexdigest()[:10]
+templates.env.filters["datum"] = lambda d: f"{d.day}. {d.month}. {d.year}"
+templates.env.filters["domena"] = lambda url: (urlsplit(url).hostname or "").removeprefix("www.")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Without DATABASE_URL the app still starts and says so, which makes the first setup easier.
+    # Without DATABASE_URL the app still starts, and /health reports the problem.
     # If a migration fails, starting fails too, and FastAPI Cloud keeps the previous version running.
     if settings.database_url:
         migrate()
         log.info("Database is up to date")
     else:
         log.warning("DATABASE_URL is not set, running without a database")
+    if not auth.is_configured():
+        log.warning("APP_PASSWORD or SESSION_SECRET is not set, nobody can log in")
+    if settings.friend_password and settings.friend_password == settings.app_password:
+        log.warning("FRIEND_PASSWORD is the same as APP_PASSWORD, friend login is off")
     yield
 
 
 app = FastAPI(title="Ochutnáno", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
 
-def count_recipes() -> int | None:
-    """Number of recipes, or None if the database is missing or not answering."""
+def get_session():
     if not settings.database_url:
-        return None
-    try:
-        with Session(get_engine()) as session:
-            return session.exec(select(func.count()).select_from(Recipe)).one()
-    except SQLAlchemyError:
-        log.exception("Database is not answering")
-        return None
+        raise HTTPException(503)
+    with Session(get_engine()) as session:
+        yield session
 
 
-@app.get("/", response_class=HTMLResponse)
-def home(request: Request):
+CurrentRole = Annotated[Role, Depends(auth.require_login)]
+Db = Annotated[Session, Depends(get_session)]
+
+
+@app.middleware("http")
+async def keep_private(request: Request, call_next):
+    """Pages must not be stored by the CDN in front of the app, or shown inside other sites."""
+    response = await call_next(request)
+    if not request.url.path.startswith("/static/"):
+        response.headers.setdefault("Cache-Control", "private, no-store")
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "same-origin"
+    return response
+
+
+# --- Open to everyone ---
+
+
+@app.exception_handler(auth.LoginRequired)
+def ask_for_login(request: Request, exc: auth.LoginRequired):
+    return RedirectResponse("/prihlaseni", status_code=303)
+
+
+@app.exception_handler(StarletteHTTPException)
+def show_error(request: Request, exc: StarletteHTTPException):
+    message = "Tady nic není." if exc.status_code == 404 else "Něco se nepovedlo."
     return templates.TemplateResponse(
-        request,
-        "home.html",
-        {"recipes": count_recipes(), "configured": bool(settings.database_url)},
+        request, "error.html", {"message": message}, status_code=exc.status_code
     )
+
+
+@app.get("/prihlaseni", response_class=HTMLResponse)
+def login_page(request: Request):
+    if auth.read_token(request.cookies.get(auth.COOKIE, "")):
+        return RedirectResponse("/", status_code=303)
+    error = None if auth.is_configured() else "Přihlášení ještě není nastavené."
+    return templates.TemplateResponse(request, "login.html", {"error": error})
+
+
+@app.post("/prihlaseni", response_class=HTMLResponse)
+def login(request: Request, password: Annotated[str, Form()] = ""):
+    if auth.too_many_failures():
+        error, status = "Příliš mnoho pokusů. Zkus to za 10 minut.", 429
+    elif role := auth.check_password(password):
+        response = RedirectResponse("/", status_code=303)
+        auth.set_cookie(request, response, role)
+        return response
+    else:
+        auth.record_failure()
+        error, status = "Tohle heslo nesedí.", 401
+    return templates.TemplateResponse(request, "login.html", {"error": error}, status_code=status)
+
+
+@app.post("/odhlaseni")
+def logout():
+    response = RedirectResponse("/prihlaseni", status_code=303)
+    response.delete_cookie(auth.COOKIE)
+    return response
 
 
 @app.get("/health")
 def health():
-    ok = count_recipes() is not None
+    ok = False
+    if settings.database_url:
+        try:
+            with Session(get_engine()) as session:
+                session.execute(text("SELECT 1"))
+            ok = True
+        except SQLAlchemyError:
+            log.exception("Database is not answering")
     return JSONResponse(
         {"app": "ok", "database": "ok" if ok else "unavailable"}, status_code=200 if ok else 503
     )
@@ -64,3 +138,42 @@ def health():
 @app.get("/robots.txt", response_class=PlainTextResponse)
 def robots():
     return "User-agent: *\nDisallow: /\n"
+
+
+# --- Only after login: put every page that shows recipes on this router ---
+
+private = APIRouter(dependencies=[Depends(auth.require_login)])
+
+
+@private.get("/", response_class=HTMLResponse)
+def home(request: Request, role: CurrentRole, session: Db):
+    return templates.TemplateResponse(
+        request, "home.html", {"role": role, "recipes": recipes.list_recipes(session, role)}
+    )
+
+
+@private.get("/recept/{slug}", response_class=HTMLResponse)
+def recipe_page(request: Request, slug: str, role: CurrentRole, session: Db):
+    recipe = recipes.get_recipe(session, role, slug)
+    if recipe is None:
+        raise HTTPException(404)
+    context = {
+        "role": role,
+        "recipe": recipe,
+        "photo_id": recipes.photo_id(session, recipe),
+        "cooked": recipes.cooked_dates(session, recipe),
+    }
+    return templates.TemplateResponse(request, "recipe.html", context)
+
+
+@private.get("/foto/{photo_id}")
+def photo(photo_id: int, role: CurrentRole, session: Db, nahled: bool = False):
+    data = recipes.get_photo(session, role, photo_id, thumb=nahled)
+    if data is None:
+        raise HTTPException(404)
+    # "private": the browser may keep it, the CDN may not.
+    headers = {"Cache-Control": "private, max-age=31536000, immutable"}
+    return Response(data, media_type="image/webp", headers=headers)
+
+
+app.include_router(private)
