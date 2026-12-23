@@ -27,6 +27,7 @@ _failures: deque[float] = deque()
 class Role(StrEnum):
     owner = "owner"
     friend = "friend"
+    good_friend = "good_friend"  # like a friend, but also sees private recipes
 
 
 class LoginRequired(Exception):
@@ -34,12 +35,18 @@ class LoginRequired(Exception):
 
 
 def _password(role: Role) -> str:
+    owner, friend, good = (
+        settings.app_password,
+        settings.friend_password,
+        settings.good_friend_password,
+    )
+    # A password shared by two roles must never give friends more than they should have,
+    # so the role that would let them in too far is switched off.
     if role is Role.owner:
-        return settings.app_password
-    # The same password for both would make every friend an owner, so friend login is then off.
-    if settings.friend_password == settings.app_password:
-        return ""
-    return settings.friend_password
+        return owner
+    if role is Role.friend:
+        return "" if friend == owner else friend
+    return "" if good in (owner, friend) else good
 
 
 def is_configured() -> bool:

@@ -72,13 +72,29 @@ def _free_slug(session: Session, title: str) -> str:
 
 def visible_to(role: Role, statement):
     """Limit a query that includes Recipe to what this role may see."""
-    return statement if role is Role.owner else statement.where(Recipe.private.is_(False))
+    if role in (Role.owner, Role.good_friend):
+        return statement
+    return statement.where(Recipe.private.is_(False))
 
 
 def list_recipes(session: Session, role: Role, query: str = "") -> list[Recipe]:
-    """Newest first. All words must appear somewhere in the recipe; accents and case do not matter."""
-    newest = (Recipe.created_at.desc(), Recipe.id.desc())
-    found = session.exec(visible_to(role, select(Recipe)).order_by(*newest)).all()
+    """Last cooked first, then the ones never cooked, newest first.
+    All words must appear somewhere in the recipe; accents and case do not matter."""
+    last = (
+        select(
+            Cooked.recipe_id, func.max(Cooked.date).label("date"), func.max(Cooked.id).label("id")
+        )
+        .group_by(Cooked.recipe_id)
+        .subquery()
+    )
+    statement = select(Recipe).outerjoin(last, last.c.recipe_id == Recipe.id)
+    order = (
+        last.c.date.desc().nulls_last(),
+        last.c.id.desc(),
+        Recipe.created_at.desc(),
+        Recipe.id.desc(),
+    )
+    found = session.exec(visible_to(role, statement).order_by(*order)).all()
     words = plain(query).split()
 
     def text(recipe: Recipe) -> str:

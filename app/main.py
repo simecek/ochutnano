@@ -65,6 +65,10 @@ async def lifespan(app: FastAPI):
         log.warning("APP_PASSWORD or SESSION_SECRET is not set, nobody can log in")
     if settings.friend_password and settings.friend_password == settings.app_password:
         log.warning("FRIEND_PASSWORD is the same as APP_PASSWORD, friend login is off")
+    if settings.good_friend_password in (settings.app_password, settings.friend_password) and (
+        settings.good_friend_password
+    ):
+        log.warning("GOOD_FRIEND_PASSWORD is the same as another one, good friend login is off")
     if not settings.api_key:
         log.warning("API_KEY is not set, agents have no access")
     app.state.mcp = agents.create_mcp_app()

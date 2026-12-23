@@ -86,7 +86,7 @@ PhotoUrl = Annotated[
 Private = Annotated[
     bool,
     Field(
-        description="true hides the recipe from the owner's friends. Use it for recipes from a "
+        description="true hides the recipe from ordinary friends. Use it for recipes from a "
         "printed cookbook or another paid source, and tell the user you did."
     ),
 ]

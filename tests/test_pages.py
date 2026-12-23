@@ -1,5 +1,8 @@
 """What the owner does on the web page."""
 
+import datetime as dt
+import re
+
 import pytest
 from sqlmodel import Session, select
 
@@ -26,6 +29,29 @@ def test_list_search_and_tags(owner):
     page = owner.get("/?stitek=maso").text
     assert "Guláš" in page and "Tajný recept" not in page
     assert "ochutnáno 5. 12. 2026" in page
+
+
+def test_last_cooked_comes_first(owner):
+    with Session(get_engine()) as session:
+        ids = {}
+        for slug in ("a-davno", "b-nedavno", "c-nikdy", "d-nikdy-novejsi"):
+            recipe = Recipe(slug=slug, title=slug)
+            session.add(recipe)
+            session.commit()
+            ids[slug] = recipe.id
+        session.add(Cooked(recipe_id=ids["b-nedavno"], date=dt.date(2026, 12, 20)))
+        session.add(Cooked(recipe_id=ids["b-nedavno"], date=dt.date(2026, 1, 1)))
+        session.add(Cooked(recipe_id=ids["a-davno"], date=dt.date(2026, 2, 1)))
+        session.commit()
+
+    def order():
+        return re.findall(r'class="recipe-card" href="/recept/([^"]+)"', owner.get("/").text)
+
+    never = ["d-nikdy-novejsi", "c-nikdy", "tajny"]
+    assert order() == ["b-nedavno", "gulas", "a-davno", *never]
+    owner.post("/recept/c-nikdy/ochutnano")
+    owner.post("/recept/a-davno/ochutnano")
+    assert order()[:3] == ["a-davno", "c-nikdy", "b-nedavno"]
 
 
 def test_cook_and_take_back(owner):

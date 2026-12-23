@@ -3,11 +3,13 @@
 import re
 
 import pytest
+from sqlmodel import select
 
-from app import auth
+from app import auth, recipes
 from app.auth import Role
 from app.config import settings
 from app.main import app
+from app.models import Recipe
 
 OPEN_PATHS = {"/static", "/prihlaseni", "/odhlaseni", "/health", "/robots.txt"}
 
@@ -66,9 +68,11 @@ def test_friend_cannot_change_anything(client, login, data):
         url = path.replace("{slug}", "gulas")
         client.cookies.clear()
         assert client.post(url).headers["location"] == "/prihlaseni", path
-        assert login("friend").post(url).status_code == 403, path
+        for who in ("friend", "good-friend"):
+            assert login(who).post(url).status_code == 403, (who, path)
     for page in ("upravit", "smazat"):
-        assert login("friend").get(f"/recept/gulas/{page}").status_code == 403
+        for who in ("friend", "good-friend"):
+            assert login(who).get(f"/recept/gulas/{page}").status_code == 403
     assert login("owner").get("/recept/gulas").text == before
 
 
@@ -152,6 +156,30 @@ def test_owner_sees_private_recipe(login, data):
     assert "Tajný recept" in owner.get("/").text
     assert "soukromé" in owner.get("/recept/tajny").text
     assert owner.get(f"/foto/{data.private_photo}").status_code == 200
+
+
+def test_good_friend_sees_private_recipes_but_changes_nothing(login, data):
+    good = login("good-friend")
+    assert "Tajný recept" in good.get("/").text
+    page = good.get("/recept/tajny")
+    assert page.status_code == 200 and page.text.count("<form") == 1  # only the logout button
+    assert good.get(f"/foto/{data.private_photo}").status_code == 200
+    assert good.get("/api/recipes").status_code == 401
+
+
+def test_shared_password_gives_the_smaller_rights(monkeypatch):
+    monkeypatch.setattr(settings, "good_friend_password", "friend-password")
+    assert auth.check_password("friend-password") is Role.friend
+    monkeypatch.setattr(settings, "good_friend_password", "owner-password")
+    assert auth.check_password("owner-password") is Role.owner
+    monkeypatch.setattr(settings, "good_friend_password", "")
+    assert auth.check_password("") is None
+
+
+def test_every_new_role_must_be_allowed_to_see_private_recipes():
+    """visible_to() hides private recipes unless the role is listed there."""
+    hidden = [r for r in Role if "private" in str(recipes.visible_to(r, select(Recipe.id)))]
+    assert hidden == [Role.friend]
 
 
 def test_cdn_may_not_store_anything_private(login, data):

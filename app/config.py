@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     database_url: str = ""
     app_password: str = ""
     friend_password: str = ""
+    good_friend_password: str = ""
     session_secret: str = ""
     api_key: str = ""
     # FastAPI Cloud sets this one by itself.

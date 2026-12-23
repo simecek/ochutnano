@@ -33,6 +33,7 @@ def config(database, monkeypatch):
     monkeypatch.setattr(settings, "database_url", database)
     monkeypatch.setattr(settings, "app_password", "owner-password")
     monkeypatch.setattr(settings, "friend_password", "friend-password")
+    monkeypatch.setattr(settings, "good_friend_password", "good-friend-password")
     monkeypatch.setattr(settings, "session_secret", "test-secret")
     monkeypatch.setattr(settings, "api_key", "test-key")
     monkeypatch.setattr(settings, "fastapi_public_url", "https://ochutnano.test")

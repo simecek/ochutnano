@@ -16,7 +16,8 @@ Cursor and others, so nothing may be specific to one of them.
 When in doubt, leave the feature out.
 
 ## Pages (Czech, must work well on a phone)
-- **List:** photo cards, search, tags, rating, last cooked.
+- **List:** photo cards, search, tags, rating, last cooked. Last cooked first, then never cooked ones,
+  newest first.
 - **Recipe:**
   - top left: name, short description, tags, time, servings; top right: photo
   - bottom left: ingredients; bottom right: method
@@ -33,12 +34,15 @@ The password decides the role. There are no user names or accounts.
 - **Owner** (`APP_PASSWORD`): everything.
 - **Friend** (`FRIEND_PASSWORD`, one shared by all friends): read only. Sees recipes, Petr's notes,
   ratings and cooking history, but no buttons or forms that change anything.
+- **Good friend** (`GOOD_FRIEND_PASSWORD`, e.g. Petr's wife): the same as a friend, but also sees
+  private recipes.
 - **Private recipes** (e.g. from a paid cookbook): a `private` switch on the recipe, shown to Petr
-  as a "soukromé" badge. For a friend they do not exist: not in the list, search, tags or counts,
+  as a "soukromé" badge. For an ordinary friend they do not exist: not in the list, search, tags or counts,
   and the recipe page and its photo return 404.
 - It is a separate field, not an ordinary tag, so a typo in a tag cannot expose a recipe.
 - Enforce both rules on the server, in one shared place, and test them. Hiding buttons is not enough.
-- If `FRIEND_PASSWORD` is empty, friend login is off. Changing it logs all friends out.
+- An empty password switches that login off. Changing it logs out everyone who used it.
+  If two roles share a password, the one that would give friends more rights is off.
 - `API_KEY` has owner rights. Friends get no agent access.
 
 No nutrition, no individual user accounts, no recipe versions, no tracked changes to ingredients.
@@ -108,7 +112,7 @@ keep recipes in Czech, translate foreign ones, convert to metric units.
   Do not add uptime pingers; block crawlers in robots.txt.
 - The first visit after idling is slow, because both the app and Neon wake up.
 - The Neon integration in the dashboard sets `DATABASE_URL`.
-- Secrets to set in FastAPI Cloud: `APP_PASSWORD`, `FRIEND_PASSWORD`, `API_KEY`,
+- Secrets to set in FastAPI Cloud: `APP_PASSWORD`, `FRIEND_PASSWORD`, `GOOD_FRIEND_PASSWORD`, `API_KEY`,
   `SESSION_SECRET`. Never commit them.
 - Deploy with `uv run fastapi login` and `uv run fastapi deploy`, or link the GitHub repo
   so that every commit to main deploys.
