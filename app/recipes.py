@@ -289,6 +289,12 @@ def update(session: Session, slug: str, data: RecipeUpdate) -> dict:
     return result
 
 
+def upload_photo(session: Session, slug: str, data: bytes) -> dict:
+    recipe = _require(session, slug)
+    store_photo(session, recipe.id, data)
+    return {"slug": slug, "photo": "saved", "url": page_url(recipe)}
+
+
 def mark_cooked(session: Session, slug: str, date: dt.date | None = None) -> dict:
     """Once per day at most, so an agent that repeats the call does no harm."""
     recipe = _require(session, slug)

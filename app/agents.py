@@ -1,12 +1,17 @@
 """The door for agents: an MCP server at /mcp and the same functions as a REST API at /api.
 
-Both need the header "Authorization: Bearer <API_KEY>" and act with the owner's rights."""
+Both need the header "Authorization: Bearer <API_KEY>" and act with the owner's rights.
+The one exception is uploading a photo, which also works with a temporary signed address,
+because an agent connected over MCP does not know the key."""
 
+import hashlib
 import hmac
+import time
 from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.openapi.utils import get_openapi
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -18,7 +23,7 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
-from app import recipes
+from app import photos, recipes
 from app import schemas as s
 from app.config import settings
 from app.db import get_engine
@@ -38,6 +43,8 @@ page first, it is the most reliable source.
 - Describe the steps briefly in your own words, without stories, adverts or nutrition.
 - If you cannot open the page (common with Instagram and Facebook), use a browser if you have one.
   Otherwise ask the user to paste the text. Never reconstruct a recipe from memory.
+- If the photo is a file on your computer (the user's own picture, for example), add the recipe
+  first, then call get_photo_upload_url and send the file there.
 - Afterwards give the user the recipe's url and mention anything that was unclear or missing.
 
 Cooking or shopping: get_recipe also returns the user's note. It says what they change about the
@@ -60,6 +67,39 @@ def key_is_valid(authorization: str | None) -> bool:
 def require_key(request: Request) -> None:
     if not key_is_valid(request.headers.get("authorization")):
         raise HTTPException(401, "Missing or wrong API key", headers={"WWW-Authenticate": "Bearer"})
+
+
+# --- Temporary addresses for uploading a photo ---
+
+UPLOAD_SECONDS = 15 * 60
+
+
+def _sign_upload(slug: str, expires: int) -> str:
+    # Starts differently than the login cookie, so one can never be used as the other.
+    # Covers the API key, so changing the key also ends the addresses given out with it.
+    message = f"photo-upload\n{slug}\n{expires}\n{settings.api_key}".encode()
+    return hmac.new(settings.session_secret.encode(), message, hashlib.sha256).hexdigest()
+
+
+def make_upload_token(slug: str) -> str:
+    expires = int(time.time()) + UPLOAD_SECONDS
+    return f"{expires}.{_sign_upload(slug, expires)}"
+
+
+def upload_token_is_valid(slug: str, token: str) -> bool:
+    expires, _, signature = token.partition(".")
+    if not settings.session_secret or not settings.api_key:
+        return False
+    if not (expires.isascii() and expires.isdigit() and len(expires) < 12):
+        return False
+    if int(expires) < time.time():
+        return False
+    return hmac.compare_digest(signature.encode(), _sign_upload(slug, int(expires)).encode())
+
+
+def require_key_or_token(request: Request, slug: str, token: str = "") -> None:
+    if not upload_token_is_valid(slug, token):
+        require_key(request)
 
 
 # --- MCP ---
@@ -181,6 +221,23 @@ def mark_cooked(slug: Slug, date: s.CookedOn | None = None) -> dict:
     return run(lambda session: recipes.mark_cooked(session, slug, date))
 
 
+def get_photo_upload_url(slug: Slug) -> dict:
+    """Get a temporary address for uploading a photo file from your computer to a recipe.
+    Use it when the photo has no public address; otherwise send photo_url to update_recipe.
+    Then send the file itself, for example: curl -T photo.jpg "<upload_url>"
+    The new photo replaces the old one. JPEG, PNG or WebP up to 15 MB."""
+    if not settings.session_secret:
+        raise ToolError("Uploading is off, because SESSION_SECRET is not set on the server.")
+    recipe = run(lambda session: recipes.details(session, slug))
+    base = settings.fastapi_public_url.rstrip("/")
+    return {
+        "upload_url": f"{base}/api/recipes/{slug}/photo?token={make_upload_token(slug)}",
+        "method": "PUT",
+        "expires_in_minutes": UPLOAD_SECONDS // 60,
+        "replaces_existing_photo": recipe["has_photo"],
+    }
+
+
 def create_mcp_app() -> Starlette:
     """A new one for every start of the app, because it cannot be started twice."""
     server = MCPServer("ochutnano", title="Ochutnáno", instructions=INSTRUCTIONS)
@@ -190,6 +247,7 @@ def create_mcp_app() -> Starlette:
         (add_recipe, WRITES),
         (update_recipe, CHANGES),
         (mark_cooked, WRITES),
+        (get_photo_upload_url, CHANGES),
     ):
         server.tool(annotations=annotations)(function)
     return server.streamable_http_app(
@@ -254,7 +312,37 @@ def api_cooked(session: Db, slug: str, cooked: s.CookedIn | None = None) -> dict
     return recipes.mark_cooked(session, slug, cooked.date if cooked else None)
 
 
+upload = APIRouter(prefix="/api", dependencies=[Depends(require_key_or_token)])
+
+
+@upload.put(
+    "/recipes/{slug}/photo",
+    summary="Upload a photo file; the request body is the file itself",
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {"image/*": {"schema": {"type": "string", "format": "binary"}}},
+        }
+    },
+)
+async def api_upload_photo(request: Request, session: Db, slug: str) -> dict:
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > photos.MAX_BYTES:
+            raise HTTPException(413, "The photo is larger than 15 MB")
+    try:
+        return await run_in_threadpool(recipes.upload_photo, session, slug, bytes(data))
+    except photos.PhotoError as error:
+        raise HTTPException(422, f"The photo was not saved: {error}") from error
+
+
 @api.get("/openapi.json", include_in_schema=False)
 def api_description() -> dict:
     """Everything an agent without MCP needs to know."""
-    return get_openapi(title="Ochutnáno", version="1", description=INSTRUCTIONS, routes=api.routes)
+    return get_openapi(
+        title="Ochutnáno",
+        version="1",
+        description=INSTRUCTIONS,
+        routes=[*api.routes, *upload.routes],
+    )

@@ -1,11 +1,17 @@
 """Agents: REST API and MCP server."""
 
 import json
+import time
+from io import BytesIO
 
 import pytest
+from PIL import Image
+from sqlmodel import Session, select
 
-from app import agents, photos, recipes
+from app import agents, auth, photos, recipes
 from app.config import settings
+from app.db import get_engine
+from app.models import Photo, Recipe
 from tests.conftest import jpeg
 
 KEY = {"Authorization": "Bearer test-key"}
@@ -136,9 +142,73 @@ def test_bad_photo_does_not_lose_the_recipe(api, monkeypatch):
     assert "not a usable image" in result["photo"]
 
 
+def upload_path(mcp, slug: str) -> str:
+    answer, failed = tool(mcp, "get_photo_upload_url", slug=slug)
+    assert not failed
+    assert answer["upload_url"].startswith("https://ochutnano.test/api/recipes/")
+    return answer["upload_url"].removeprefix("https://ochutnano.test")
+
+
+def test_photo_file_is_uploaded_without_the_key(api, mcp, data):
+    path = upload_path(mcp, "tajny")
+    del api.headers["Authorization"]
+    result = api.put(path, content=jpeg(800, 600))
+    assert (result.status_code, result.json()["photo"]) == (200, "saved")
+    with Session(get_engine()) as session:
+        [photo] = session.exec(select(Photo).join(Recipe).where(Recipe.slug == "tajny")).all()
+    assert photo.id != data.private_photo, "the old photo is replaced"
+    assert Image.open(BytesIO(photo.large)).size == (800, 600)
+
+
+def test_photo_file_is_uploaded_with_the_key(api):
+    assert api.put("/api/recipes/gulas/photo", content=jpeg()).status_code == 200
+    assert api.put("/api/recipes/nic/photo", content=jpeg()).status_code == 404
+
+
+def test_upload_address_opens_nothing_else(api, mcp, monkeypatch):
+    path = upload_path(mcp, "gulas")
+    token = path.partition("token=")[2]
+    cookie = auth.make_token(auth.Role.owner)
+    expires, _, signature = token.partition(".")
+    del api.headers["Authorization"]
+    for bad in (
+        path.replace("gulas", "tajny"),
+        path.replace(expires, str(int(expires) + 1)),
+        path.replace(signature, "ž"),
+        path.partition("?")[0],
+        f"/api/recipes/gulas/photo?token={cookie}",
+    ):
+        assert api.put(bad, content=jpeg()).status_code == 401, bad
+    assert api.get(f"/api/recipes/gulas?token={token}").status_code == 401
+    assert auth.read_token(token) is None
+    with monkeypatch.context() as patch:
+        patch.setattr(settings, "api_key", "new-key")
+        assert api.put(path, content=jpeg()).status_code == 401, "a new key ends old addresses"
+    now = time.time()
+    monkeypatch.setattr(agents.time, "time", lambda: now + agents.UPLOAD_SECONDS + 5)
+    assert api.put(path, content=jpeg()).status_code == 401, "expired"
+
+
+def test_bad_upload_keeps_the_old_photo(api, data, monkeypatch):
+    result = api.put("/api/recipes/gulas/photo", content=b"<html>not a photo</html>")
+    assert result.status_code == 422 and "not a usable image" in result.json()["error"]
+    monkeypatch.setattr(photos, "MAX_BYTES", 1000)
+    assert api.put("/api/recipes/gulas/photo", content=jpeg()).status_code == 413
+    with Session(get_engine()) as session:
+        assert session.get(Photo, data.public_photo)
+
+
+def test_no_upload_without_a_session_secret(mcp, monkeypatch):
+    token = agents.make_upload_token("gulas")
+    monkeypatch.setattr(settings, "session_secret", "")
+    assert not agents.upload_token_is_valid("gulas", token)
+    message, failed = tool(mcp, "get_photo_upload_url", slug="gulas")
+    assert failed and "SESSION_SECRET" in message
+
+
 def test_api_describes_itself(api):
     description = api.get("/api/openapi.json").json()
-    assert "/api/recipes/{slug}" in description["paths"]
+    assert {"/api/recipes/{slug}", "/api/recipes/{slug}/photo"} <= set(description["paths"])
     assert "Write in Czech" in description["info"]["description"]
 
 
@@ -159,6 +229,7 @@ def test_mcp_introduces_itself(mcp):
         "add_recipe",
         "update_recipe",
         "mark_cooked",
+        "get_photo_upload_url",
     }
     for entry in tools.values():
         assert len(entry["description"]) > 60

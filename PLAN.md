@@ -87,6 +87,8 @@ Tools:
   Set `private` when the recipe comes from a book or another paid source, and tell Petr.
 - `update_recipe`: only the fields given
 - `mark_cooked`
+- `get_photo_upload_url`: a signed address, valid for 15 minutes, for sending a photo file from
+  the agent's computer. The agent never sees the API key.
 
 No delete tool. Never overwrite the note or rating unless explicitly asked.
 Tool descriptions must be good enough that an agent needs no other instructions:

@@ -33,7 +33,9 @@ def test_every_other_page_needs_login(client, data):
         if path.startswith(("/api", "/mcp")):
             for method in ("GET", "POST", "PATCH", "PUT", "DELETE"):
                 assert client.request(method, url).status_code in (401, 405), (method, path)
-            assert 401 in {client.request(m, url).status_code for m in ("GET", "POST", "PATCH")}
+            assert 401 in {
+                client.request(m, url).status_code for m in ("GET", "POST", "PATCH", "PUT")
+            }
         else:
             response = client.get(url)
             if response.status_code == 405:  # only accepts forms, tested below

@@ -75,6 +75,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Ochutnáno", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 app.include_router(agents.api)
+app.include_router(agents.upload)
 app.router.routes.append(Route("/mcp", agents.McpEndpoint()))
 
 
