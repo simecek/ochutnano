@@ -185,6 +185,10 @@ a.pill-active:hover { background: #46309a; }
 .private-mark { font-weight: 700; color: var(--ink); }
 .empty { margin-top: 4rem; text-align: center; font-size: 1.125rem; }
 
+a.primary { display: inline-block; text-decoration: none; }
+.secondary { background: none; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); }
+.secondary:hover { background: var(--cream); }
+
 /* Edit form */
 .delete { margin-left: auto; color: #a92c14; }
 .danger { background: #a92c14; }

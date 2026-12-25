@@ -88,6 +88,14 @@ Stav z prosince 2026: Claude Code přidal skutečné recepty. U Gemini CLI je ov
 Codexu jen to, že nastavení přijme. Ostatní postupy vyzkoušené nejsou, Cursoru se navíc nepodařilo
 ověřit dokumentaci.
 
+## Automatická záloha
+
+Celou sbírku stáhneš i příkazem, takže ji může pravidelně ukládat skript nebo agent:
+
+```bash
+curl -fsS -H "Authorization: Bearer $OCHUTNANO_API_KEY" -o "ochutnano-$(date +%F).zip" https://TVOJE-APLIKACE.fastapicloud.dev/api/backup
+```
+
 ## Co agentovi říct
 
 - „Přidej tenhle recept do ochutnáno: *odkaz*“

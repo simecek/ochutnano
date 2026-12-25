@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% macro address(q, t) %}/{% if q or t %}?{% endif %}{% if q %}hledat={{ q | urlencode }}{% endif %}{% if q and t %}&{% endif %}{% if t %}stitek={{ t | urlencode }}{% endif %}{% endmacro %}
 {% macro chip(t) %}<li><a class="pill{% if t == tag %} pill-active{% endif %}" {% if t == tag %}aria-current="true"{% endif %} href="{{ address(query, '' if t == tag else t) }}">{{ t }}{% if t == tag %} <span aria-hidden="true">×</span>{% endif %}</a></li>{% endmacro %}
+{% block actions %}{% if role == "owner" %}<a class="quiet" href="/zaloha">Záloha</a>{% endif %}{% endblock %}
 {% block main %}
 <div class="wide">
   <h1 class="visually-hidden">Recepty</h1>

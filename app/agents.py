@@ -20,10 +20,10 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 from sqlmodel import Session
 from starlette.applications import Starlette
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, StreamingResponse
 from starlette.types import Receive, Scope, Send
 
-from app import photos, recipes
+from app import backup, photos, recipes
 from app import schemas as s
 from app.config import settings
 from app.db import get_engine
@@ -335,6 +335,17 @@ async def api_upload_photo(request: Request, session: Db, slug: str) -> dict:
         return await run_in_threadpool(recipes.upload_photo, session, slug, bytes(data))
     except photos.PhotoError as error:
         raise HTTPException(422, f"The photo was not saved: {error}") from error
+
+
+def backup_response() -> StreamingResponse:
+    name = f"ochutnano-{recipes.today().isoformat()}.zip"
+    headers = {"Content-Disposition": f'attachment; filename="{name}"'}
+    return StreamingResponse(backup.export(), media_type="application/zip", headers=headers)
+
+
+@api.get("/backup", summary="Download the whole collection as a ZIP")
+def api_backup():
+    return backup_response()
 
 
 @api.get("/openapi.json", include_in_schema=False)

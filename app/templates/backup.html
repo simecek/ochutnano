@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Záloha – Ochutnáno{% endblock %}
+{% block main %}
+<div class="narrow edit">
+  <h1 class="section-title">Záloha</h1>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if result %}
+  <div class="note" role="status">
+    <p>Obnovené recepty: {{ result.added }}. Už ve sbírce byly: {{ result.already_there }}.</p>
+    {% if result.failed %}<p>Nepodařilo se obnovit: {{ result.failed }}.</p>{% endif %}
+    {% if result.photos_failed %}<p>Recepty obnovené bez fotky: {{ result.photos_failed }}.</p>{% endif %}
+  </div>
+  {% endif %}
+  <p>Stáhne všechny recepty ({{ total }}) i soukromé, s fotkami, poznámkami, hodnocením a historií
+    vaření. Soubor ulož mimo tenhle počítač nebo telefon, třeba na cloudový disk.</p>
+  <div><a class="primary" href="/zaloha/stahnout" download>Stáhnout zálohu</a></div>
+
+  <h2>Obnovit ze zálohy</h2>
+  <p>Přidá recepty, které ve sbírce chybí. Ty, které v ní už jsou, nechá beze změny.</p>
+  <form class="edit" method="post" enctype="multipart/form-data">
+    <input type="file" name="soubor" accept=".zip,application/zip" required aria-label="Soubor se zálohou">
+    <div><button class="primary secondary">Obnovit</button></div>
+  </form>
+</div>
+{% endblock %}

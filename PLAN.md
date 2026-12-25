@@ -104,7 +104,8 @@ keep recipes in Czech, translate foreign ones, convert to metric units.
 2. Login with both roles, then the recipe page with one real recipe. Petr judges the design before anything else is built.
 3. API and MCP. Test: an agent adds a real recipe from a Czech web page.
 4. List, search, note, rating, Ochutnáno, edit form.
-5. Full JSON export for backups. README with setup snippets for several agents.
+5. Backup: one ZIP with `recepty.json` and the photos, for the owner only. Restoring adds what is
+   missing and never overwrites. Guides in `docs/` for agents and for running your own copy.
 
 ## Hosting notes (checked 2026-12-23)
 - Apps scale to zero, and no persistent disk was found in the docs: no SQLite, no files on disk.

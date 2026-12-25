@@ -7,6 +7,7 @@ agentovi (třeba Claude) odkaz a řekneš „přidej tenhle recept do ochutnáno
 - **Recept na jedné stránce:** fotka, ingredience, postup, tvoje poznámka a hodnocení
 - **Tlačítko Ochutnáno:** zapíše, že jsi dnes vařil, a naposledy vařené recepty drží nahoře
 - **Kamarádi** se přihlásí svým heslem a jen čtou, soukromé recepty vidí jen blízcí kamarádi
+- **Záloha:** celá sbírka i s fotkami do jednoho souboru, ze kterého jde obnovit
 - **Nákup:** agent si přečte recept i s poznámkou a může podle něj nakoupit, třeba přes MCP Rohlíku
 
 ## Návody

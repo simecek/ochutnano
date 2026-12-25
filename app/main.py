@@ -17,7 +17,12 @@ from fastapi import (
     Response,
     UploadFile,
 )
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import text
@@ -26,7 +31,7 @@ from sqlmodel import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.routing import Route
 
-from app import agents, auth, forms, photos, recipes
+from app import agents, auth, backup, forms, photos, recipes
 from app.auth import Role
 from app.config import settings
 from app.db import get_engine, migrate
@@ -360,3 +365,41 @@ def delete(recipe: TheRecipe, session: Db):
 
 
 app.include_router(owner)
+
+
+# --- Backup, also only for the owner ---
+
+backups = APIRouter(prefix="/zaloha", dependencies=[Depends(auth.require_owner)])
+
+
+def backup_page(request: Request, session: Session, status: int = 200, **more):
+    total = len(recipes.list_recipes(session, Role.owner))
+    context = {"role": Role.owner, "total": total, **more}
+    return templates.TemplateResponse(request, "backup.html", context, status_code=status)
+
+
+@backups.get("", response_class=HTMLResponse)
+def show_backup(request: Request, session: Db):
+    return backup_page(request, session)
+
+
+@backups.get("/stahnout")
+def download_backup():
+    return agents.backup_response()
+
+
+@backups.post("", response_class=HTMLResponse)
+def restore_backup(
+    request: Request, session: Db, soubor: Annotated[UploadFile | None, File()] = None
+):
+    try:
+        if not soubor or not soubor.filename:
+            raise backup.BackupError("no file")
+        result = backup.restore(session, soubor.file)
+    except backup.BackupError:
+        error = "Tenhle soubor není záloha z Ochutnáno, nebo je poškozený."
+        return backup_page(request, session, 422, error=error)
+    return backup_page(request, session, result=result)
+
+
+app.include_router(backups)

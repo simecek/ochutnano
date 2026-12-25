@@ -90,6 +90,15 @@ def _webp(image: Image.Image, max_side: int, quality: int) -> bytes:
     return out.getvalue()
 
 
+def reuse(data: bytes) -> tuple[bytes, bytes]:
+    """For a photo from a backup: it was shrunk before, so do not lose quality again."""
+    large, thumb = shrink(data)
+    with Image.open(BytesIO(data), formats=FORMATS) as image:
+        if image.format == "WEBP" and max(image.size) <= 1600:
+            large = data
+    return large, thumb
+
+
 def shrink(data: bytes) -> tuple[bytes, bytes]:
     """Turn any photo into a large and a small WebP, without location or other metadata."""
     try:

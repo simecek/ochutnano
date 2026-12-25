@@ -91,8 +91,9 @@ ochutnáno“. Recepty se zakládají jen přes agenta, na webu je pak můžeš 
 - **Limity zdarma:** Neon dává 1 GB, což vystačí na tisíce fotek. FastAPI Cloud dává 180 hodin běhu
   měsíčně a aplikace běží, jen když ji někdo používá. Nenastavuj proto nic, co by ji pravidelně budilo.
   Co přesně nastane po vyčerpání hodin, FastAPI Cloud neuvádí. (Stav z prosince 2026.)
-- **Zálohy:** aplikace zatím vlastní zálohu neumí a Neon v plánu Free umožní vrátit se nejvýš o pár
-  hodin zpět. Smazaný recept je pryč.
+- **Zálohy:** na stránce s recepty klikni vpravo nahoře na **Záloha** a stáhni si celou sbírku i
+  s fotkami do jednoho souboru. Dělej to občas, Neon v plánu Free umožní vrátit se nejvýš o pár hodin
+  zpět. Na stejném místě sbírku ze souboru obnovíš, i do úplně nové aplikace.
 - **Aktualizace:** na GitHubu ve své kopii klikni na **Sync fork** → **Update branch**. Nová verze se
   nasadí sama a recepty zůstanou.
 - **Změna hesla:** přepiš proměnnou a zvol **Save and Redeploy**. Všichni, kdo ho používali, se tím
